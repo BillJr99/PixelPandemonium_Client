@@ -1615,15 +1615,52 @@
     }
   }
 
+  function dashboardTeacherKey() {
+    return window.sessionStorage.getItem("pixelPandemoniumTeacherAccessKey") || "";
+  }
+
+  async function fetchTeacherInstances(key) {
+    const response = await fetch(serverUrl("/teacher/instances"), {
+      headers: { "X-Teacher-Access-Key": key }
+    });
+    if (!response.ok) throw new Error(response.status === 403 ? "Teacher key was not accepted." : "Could not load instances.");
+    return (await response.json()).instances;
+  }
+
+  function findOwnedInstance(instances, code) {
+    const instance = instances.find((entry) => entry.instanceCode === code);
+    if (!instance) throw new Error("This instance is not available to this teacher key.");
+    return instance;
+  }
+
+  async function fetchDashboardAdmin(instance, key) {
+    const code = instance.instanceCode;
+    const headers = isTetrisDemoCode(code) ? {} : {
+      "X-Teacher-Access-Key": key,
+      "X-Teacher-Key": instance.teacherKey,
+      "X-Instance-Admin-Code": instance.adminCode
+    };
+    const response = await fetch(serverUrl("/instance/" + encodeURIComponent(code) + "/admin"), { headers });
+    if (!response.ok) throw new Error("Could not open this instance.");
+    return response.json();
+  }
+
+  function teacherReplayHref(code) {
+    return "replay.html?instance=" + encodeURIComponent(code) + "&view=teacher";
+  }
+
   async function adminFetchRows() {
-    const passwordQuery = isTetrisDemoCode(state.instance.instanceCode)
-      ? ""
-      : instanceListMode === "dashboard"
-        ? "&teacherAccessKey=" + encodeURIComponent(teacherAccessKey())
-        : adminQuery();
-    const res = await fetch(serverUrl("/instance/" + encodeURIComponent(state.instance.instanceCode) + "/admin?admin=" + encodeURIComponent(state.instance.adminCode) + "&teacherKey=" + encodeURIComponent(state.instance.teacherKey || "") + passwordQuery));
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Admin fetch failed");
+    const instance = state.instance;
+    let data;
+    if (instanceListMode === "dashboard") {
+      data = await fetchDashboardAdmin(instance, dashboardTeacherKey());
+    } else {
+      const query = isTetrisDemoCode(instance.instanceCode) ? "" : adminQuery();
+      const response = await fetch(serverUrl("/instance/" + encodeURIComponent(instance.instanceCode) + "/admin?admin=" + encodeURIComponent(instance.adminCode) + "&teacherKey=" + encodeURIComponent(instance.teacherKey || "") + query));
+      if (!response.ok) throw new Error("Admin fetch failed");
+      data = await response.json();
+    }
+    if (state.instance !== instance) return null;
     resetFilled();
     data.rows.forEach((row) => applyMessage(row.DATA));
     state.instance.rows = data.rows;
@@ -1739,8 +1776,10 @@
       const actions = deleted
         ? '<button type="button" data-action="set-expiration" data-index="' + index + '">Restore…</button>'
         : '<button type="button" data-action="load-instance" data-index="' + index + '">Load</button> ' +
-          '<a href="' + htmlEscape(instance.studentUrl || "") + '" target="_blank" rel="noopener noreferrer">Student</a> ' +
-          '<a href="' + htmlEscape(instance.replayUrl || "") + '" target="_blank" rel="noopener noreferrer">Replay</a> ' +
+          (instanceListMode === "admin"
+            ? '<a href="' + htmlEscape(instance.studentUrl || "") + '" target="_blank" rel="noopener noreferrer">Student</a> ' +
+              '<a href="' + htmlEscape(instance.replayUrl || "") + '" target="_blank" rel="noopener noreferrer">Replay</a> '
+            : '<a href="' + htmlEscape(teacherReplayHref(instance.instanceCode)) + '">Replay</a> ') +
           '<button type="button" data-action="set-expiration" data-index="' + index + '">Set Expiration…</button>' +
           (isExpiredInstance(instance) ? ' <button type="button" data-action="delete-instance" data-index="' + index + '">Delete</button>' : "");
       rows.push(
@@ -1749,7 +1788,7 @@
         "<td>" + htmlEscape(instance.pictureTitle || instance.pictureId) + "</td>",
         "<td>" + htmlEscape(instance.teacherName || "") + "</td>",
         "<td>" + htmlEscape(instance.expiresAt || "") + (deleted ? " <small>(deleted)</small>" : (isExpiredInstance(instance) ? " <small>(expired)</small>" : "")) + "</td>",
-        "<td>" + actions + "</td>",
+        '<td class="instance-actions">' + actions + "</td>",
         "</tr>"
       );
     });
@@ -1758,9 +1797,12 @@
   }
 
   async function loadExistingInstances(retried) {
-    const endpoint = instanceListMode === "admin"
-      ? "/instances?adminPassword=" + encodeURIComponent(adminPassword())
-      : "/teacher/instances?teacherAccessKey=" + encodeURIComponent(teacherAccessKey());
+    if (instanceListMode === "dashboard") {
+      state.instances = await fetchTeacherInstances(dashboardTeacherKey());
+      renderInstancesList(state.instances);
+      return state.instances;
+    }
+    const endpoint = "/instances?adminPassword=" + encodeURIComponent(adminPassword());
     const res = await fetch(serverUrl(endpoint));
     const data = await res.json();
     if (res.status === 403 && instanceListMode === "admin" && !retried) {
@@ -1774,24 +1816,34 @@
   }
 
   async function loadDashboardInstance(instance) {
-    state.instance = { ...instance };
-    await loadPicture(state.instance.pictureId);
-    makeReplayGrid();
-    const rows = await adminFetchRows();
-    renderAdminTileSummary();
-    rowsFromFilled().forEach((row) => drawReplayMessage(row.DATA));
-    document.getElementById("resetInstanceCode").value = state.instance.instanceCode;
-    document.getElementById("resetAdminCode").value = state.instance.adminCode || "";
-    document.getElementById("resetTeacherKey").value = state.instance.teacherKey || "";
-    updateDashboardReplayLink();
-    setHtml("dashboardAdminStatus", '<p class="ok">Loaded ' + htmlEscape(state.instance.instanceName || state.instance.instanceCode) + ".</p>");
+    const submit = document.getElementById("loadInstancesButton");
+    const wasDisabled = submit.disabled;
+    submit.disabled = true;
+    try {
+      const data = await fetchDashboardAdmin(instance, dashboardTeacherKey());
+      clearInterval(state.replayTimer);
+      state.instance = { ...instance, rows: data.rows };
+      await loadPicture(instance.pictureId);
+      makeReplayGrid();
+      data.rows.forEach((row) => applyMessage(row.DATA));
+      renderAdminTileSummary();
+      rowsFromFilled().forEach((row) => drawReplayMessage(row.DATA));
+      document.getElementById("resetInstanceCode").value = instance.instanceCode;
+      document.getElementById("resetAdminCode").value = instance.adminCode || "";
+      document.getElementById("resetTeacherKey").value = instance.teacherKey || "";
+      updateDashboardReplayLink();
+      setText("dashboardAdminStatus", "Loaded " + (instance.instanceName || instance.instanceCode) + ".");
+    } finally {
+      submit.disabled = wasDisabled;
+    }
   }
 
   function updateDashboardReplayLink() {
     const link = document.getElementById("dashboardReplayLink");
     if (!link) return;
     const row = document.getElementById("dashboardReplayLinkRow");
-    const replayUrl = (state.instance && state.instance.replayUrl) || "";
+    const code = state.instance && state.instance.instanceCode;
+    const replayUrl = code ? (isTetrisDemoCode(code) ? "replay.html?instance=tetris" : teacherReplayHref(code)) : "";
     // The link text is the static "Replay page for this instance" label from the
     // markup; only set the href so the raw URL is not printed on the page.
     link.href = replayUrl || "#";
@@ -1952,6 +2004,7 @@
   async function runAdminAnimation(finishOnly) {
     if (!state.instance) throw new Error("Load an instance first.");
     const rows = finishOnly ? (state.instance.rows || []) : await adminFetchRows();
+    if (!rows) return;
     // The Source select was dropped from the teacher dashboard in favor of the two
     // buttons; when it is absent, the button (finishOnly) picks the source instead.
     const sourceEl = document.getElementById("animationSource");
@@ -1967,7 +2020,7 @@
 
   function attachInstanceListHandlers() {
     const loadButton = document.getElementById("loadInstancesButton");
-    if (loadButton) {
+    if (loadButton && instanceListMode === "admin") {
       loadButton.addEventListener("click", async () => {
         try {
           await loadExistingInstances();
@@ -1979,6 +2032,7 @@
     const tetrisButton = document.getElementById("loadTetrisDemoButton");
     if (tetrisButton) {
       tetrisButton.addEventListener("click", async () => {
+        if (instanceListMode === "dashboard" && loadButton.disabled) return;
         try {
           if (instanceListMode === "admin") await loadAdminInstance(tetrisDemoInstance(), true);
           else await loadDashboardInstance(tetrisDemoInstance());
@@ -1992,6 +2046,7 @@
       list.addEventListener("click", async (event) => {
         const button = event.target.closest("button[data-action]");
         if (!button) return;
+        if (instanceListMode === "dashboard" && loadButton.disabled) return;
         const instance = (state.instances || [])[Number(button.dataset.index)];
         if (!instance) return;
         try {
@@ -2020,7 +2075,7 @@
     if (!Number.isFinite(hours) || hours === 0) throw new Error("Enter a non-zero number of days");
     const body = instanceListMode === "admin"
       ? { adminPassword: adminPassword(), expirationHours: hours }
-      : { teacherAccessKey: teacherAccessKey(), expirationHours: hours };
+      : { teacherAccessKey: dashboardTeacherKey(), expirationHours: hours };
     const res = await fetch(serverUrl("/instance/" + encodeURIComponent(instance.instanceCode) + "/expiration"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2038,7 +2093,7 @@
     if (!window.confirm("Delete expired instance " + name + "? Its replay data will be removed.")) return;
     const body = instanceListMode === "admin"
       ? { adminPassword: adminPassword() }
-      : { teacherAccessKey: teacherAccessKey() };
+      : { teacherAccessKey: dashboardTeacherKey() };
     const res = await fetch(serverUrl("/instance/" + encodeURIComponent(instance.instanceCode) + "/delete"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2215,19 +2270,43 @@
     await loadConfig();
     const params = new URLSearchParams(window.location.search);
     const code = params.get("instance");
-    if (code && !isTetrisDemoCode(code)) {
+    const input = document.getElementById("dashboardTeacherKey");
+    input.value = dashboardTeacherKey();
+    const form = document.getElementById("teacherInstancesForm");
+    const submit = document.getElementById("loadInstancesButton");
+    async function signIn(key) {
+      submit.disabled = true;
+      window.sessionStorage.removeItem("pixelPandemoniumTeacherAccessKey");
+      state.instances = [];
+      state.instance = null;
+      clearInterval(state.replayTimer);
+      setHtml("instancesList", "");
+      setText("dashboardAdminStatus", "");
+      setText("adminTileSummary", "");
+      setText("resetResult", "");
+      const canvas = document.getElementById("drawCanvas");
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+      for (const field of ["resetInstanceCode", "resetAdminCode", "resetTeacherKey"]) {
+        document.getElementById(field).value = "";
+      }
+      updateDashboardReplayLink();
       try {
-        await ensureTeacherAccess();
+        state.instances = await fetchTeacherInstances(key);
+        window.sessionStorage.setItem("pixelPandemoniumTeacherAccessKey", key);
+        renderInstancesList(state.instances);
+        if (code && !isTetrisDemoCode(code)) {
+          await loadDashboardInstance(findOwnedInstance(state.instances, code));
+        }
       } catch (err) {
-        setHtml("dashboardAdminStatus", '<p class="error">' + err.message + "</p>");
-        return;
+        setText("dashboardAdminStatus", err.message);
+      } finally {
+        submit.disabled = false;
       }
     }
-    if (code) {
-      document.getElementById("resetInstanceCode").value = code;
-      document.getElementById("resetAdminCode").value = params.get("admin") || (isTetrisDemoCode(code) ? "tetris-demo" : "");
-      document.getElementById("resetTeacherKey").value = params.get("teacherKey") || "";
-    }
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!submit.disabled && input.value.trim()) signIn(input.value.trim());
+    });
     document.getElementById("resetForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       const resetCode = document.getElementById("resetInstanceCode").value;
@@ -2238,7 +2317,7 @@
           adminCode: document.getElementById("resetAdminCode").value,
           teacherKey: document.getElementById("resetTeacherKey").value,
           adminPassword: "",
-          teacherAccessKey: isTetrisDemoCode(resetCode) ? "" : teacherAccessKey()
+          teacherAccessKey: isTetrisDemoCode(resetCode) ? "" : dashboardTeacherKey()
         })
       });
       const data = await res.json();
@@ -2262,9 +2341,11 @@
       }
     });
     if (isTetrisDemoCode(code)) {
-      loadDashboardInstance(tetrisDemoInstance()).catch((err) => {
-        setHtml("dashboardAdminStatus", '<p class="error">' + err.message + "</p>");
+      await loadDashboardInstance(tetrisDemoInstance()).catch((err) => {
+        setText("dashboardAdminStatus", err.message);
       });
+    } else if (input.value) {
+      await signIn(input.value);
     }
   }
 
@@ -2320,23 +2401,42 @@
 
   async function initReplay() {
     await loadConfig();
-    await validateInstance();
+    const params = new URLSearchParams(window.location.search);
+    const teacherView = params.get("view") === "teacher";
+    let fetchRows = retrieveReplay;
+    let initialRows;
+    if (teacherView) {
+      const key = dashboardTeacherKey();
+      try {
+        if (!key) throw new Error("Sign in on the teacher dashboard first.");
+        const instance = findOwnedInstance(await fetchTeacherInstances(key), params.get("instance"));
+        const data = await fetchDashboardAdmin(instance, key);
+        initialRows = data.rows;
+        fetchRows = async () => (await fetchDashboardAdmin(instance, key)).rows;
+        state.instance = { ...instance, ...data };
+      } catch (err) {
+        showFatal(err.message);
+      }
+    } else {
+      await validateInstance();
+    }
     await loadPicture(state.instance.pictureId);
     setText("pictureTitle", state.picture.title);
     setText("instanceCode", state.instance.instanceCode);
     makeReplayGrid();
-    const rows = await retrieveReplay();
+    const rows = teacherView ? initialRows : await fetchRows();
     replayRows(orderedRows(rows), replayDelay(5));
     document.getElementById("replayButton").addEventListener("click", async () => {
-      const latestRows = await retrieveReplay();
+      const latestRows = await fetchRows();
       replayRows(orderedRows(latestRows), replayDelay(5));
     });
     document.getElementById("finishButton").addEventListener("click", async () => {
-      const latestRows = await retrieveReplay();
+      const latestRows = await fetchRows();
       const order = replayOrder();
       const baseRows = order === "random" ? orderedRows(latestRows) : latestRows;
       replayRows(completedImageRows(baseRows, order), replayDelay(1));
     });
+    if (teacherView) return;
     await loadFayeScript();
     await setupRealtime((message) => {
       applyMessage(message);

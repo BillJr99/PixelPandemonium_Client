@@ -40,7 +40,7 @@
           <label for="resetAdminCode">Admin Code</label>
           <input id="resetAdminCode">
           <label for="resetTeacherKey">Teacher Key</label>
-          <input id="resetTeacherKey">
+          <input id="resetTeacherKey" type="password" autocomplete="off">
         </div>
         <p><button type="submit">Reset Instance</button></p>
       </form>
@@ -49,14 +49,16 @@
 
     <div class="panel">
       <h2>Existing Instances</h2>
-      <p>
-        <button type="button" id="loadInstancesButton">Load Instances</button>
+      <form id="teacherInstancesForm">
+        <label for="dashboardTeacherKey">Teacher Key</label>
+        <input id="dashboardTeacherKey" type="password" required autocomplete="off">
+        <button type="submit" id="loadInstancesButton">Load Instances</button>
         <button type="button" id="loadTetrisDemoButton">Load Tetris Demo</button>
-      </p>
+      </form>
       <div id="instancesList"></div>
-      <div id="dashboardAdminStatus"></div>
+      <div id="dashboardAdminStatus" role="status"></div>
       <p id="dashboardReplayLinkRow" style="display:none;">
-        <a id="dashboardReplayLink" target="_blank" rel="noopener">Replay page for this instance</a>
+        <a id="dashboardReplayLink">Replay page for this instance</a>
       </p>
       <p>
         <label for="animationOrder">Order</label>

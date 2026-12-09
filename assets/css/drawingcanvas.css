@@ -271,6 +271,27 @@ canvas {
   vertical-align: top;
 }
 
+#adminContent .instance-actions :is(a, button) {
+  display: inline-block;
+  background: #f0f0f0;
+  border: 1px solid #767676;
+  border-radius: 2px;
+  color: #111;
+  cursor: pointer;
+  font: 13px Arial, sans-serif;
+  padding: 3px 8px;
+  text-decoration: none;
+}
+
+#adminContent .instance-actions :is(a, button):hover {
+  background: #e3e3e3;
+}
+
+#adminContent .instance-actions :is(a, button):focus-visible {
+  outline: 2px solid #0645ad;
+  outline-offset: 2px;
+}
+
 .admin-table textarea {
   width: 100%;
   min-height: 48px;

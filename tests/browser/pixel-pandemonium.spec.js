@@ -251,14 +251,14 @@ test("teacher dashboard lists only instances created with that teacher key", asy
   const defaultOwned = await createInstance(request, "Default Owner", "tetris", "teacher");
   const secondOwned = await createInstance(request, "Second Owner", "eagles", secondTeacherKey);
 
-  await page.goto("/teacher-dashboard.html?teacherAccessKey=teacher");
+  await page.goto("/teacher-dashboard.html");
   await page.waitForFunction(() => document.body.dataset.ppReady === "teacher-dashboard");
+  await page.locator("#dashboardTeacherKey").fill("teacher");
   await page.getByRole("button", { name: "Load Instances" }).click();
   await expect(page.locator("#instancesList")).toContainText(defaultOwned.instanceCode);
   await expect(page.locator("#instancesList")).not.toContainText(secondOwned.instanceCode);
 
-  await page.goto(`/teacher-dashboard.html?teacherAccessKey=${encodeURIComponent(secondTeacherKey)}`);
-  await page.waitForFunction(() => document.body.dataset.ppReady === "teacher-dashboard");
+  await page.locator("#dashboardTeacherKey").fill(secondTeacherKey);
   await page.getByRole("button", { name: "Load Instances" }).click();
   await expect(page.locator("#instancesList")).toContainText(secondOwned.instanceCode);
   await expect(page.locator("#instancesList")).not.toContainText(defaultOwned.instanceCode);
@@ -296,11 +296,13 @@ test("dashboard reset clears only the selected instance", async ({ page, request
     data: { data: "0,0,10,10,#000000,0,0", accessKey: second.accessKey }
   });
 
-  await page.goto(`/teacher-dashboard.html?instance=${encodeURIComponent(first.instanceCode)}&teacherKey=${encodeURIComponent(first.teacherKey)}&admin=${encodeURIComponent(first.adminCode)}&teacherAccessKey=teacher`);
+  await page.goto(`/teacher-dashboard.html?instance=${encodeURIComponent(first.instanceCode)}`);
+  await page.waitForFunction(() => document.body.dataset.ppReady === "teacher-dashboard");
+  await page.locator("#dashboardTeacherKey").fill("teacher");
+  await page.getByRole("button", { name: "Load Instances" }).click();
   await expect(page.locator("#resetInstanceCode")).toHaveValue(first.instanceCode);
   await expect(page.locator("#resetAdminCode")).toHaveValue(first.adminCode);
   await expect(page.locator("#resetTeacherKey")).toHaveValue(first.teacherKey);
-  await page.getByRole("button", { name: "Load Instances" }).click();
   await expect(page.locator("#instancesList")).toContainText(first.instanceCode);
   await page.locator("#instancesList tr", { hasText: first.instanceCode }).locator('button[data-action="load-instance"]').click();
   await expect(page.locator("#dashboardAdminStatus")).toContainText("Loaded");
@@ -538,8 +540,9 @@ test("expired instances can be deleted from the dashboard list; active rows cann
   });
   const active = await createInstance(request, "Still Active");
 
-  await page.goto("/teacher-dashboard.html?teacherAccessKey=teacher");
+  await page.goto("/teacher-dashboard.html");
   await page.waitForFunction(() => document.body.dataset.ppReady === "teacher-dashboard");
+  await page.locator("#dashboardTeacherKey").fill("teacher");
   await page.getByRole("button", { name: "Load Instances" }).click();
   const expiredRow = page.locator("tr", { hasText: expired.instanceCode });
   const activeRow = page.locator("tr", { hasText: active.instanceCode });
@@ -561,8 +564,9 @@ test("teachers can extend the expiration of their own instances from the list", 
     data: { adminPassword: "admin", expirationHours: -1 }
   });
 
-  await page.goto("/teacher-dashboard.html?teacherAccessKey=teacher");
+  await page.goto("/teacher-dashboard.html");
   await page.waitForFunction(() => document.body.dataset.ppReady === "teacher-dashboard");
+  await page.locator("#dashboardTeacherKey").fill("teacher");
   await page.getByRole("button", { name: "Load Instances" }).click();
   const row = page.locator("tr", { hasText: instance.instanceCode });
   await expect(row).toContainText("(expired)");
